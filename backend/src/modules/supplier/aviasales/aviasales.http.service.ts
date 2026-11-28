@@ -3,6 +3,7 @@ import { chromium } from "playwright";
 import { parseAviasalesChunk } from "./aviasales.response-parser";
 import type { AviasalesChunk, AviasalesStartBody } from "./aviasales.types";
 import type { FlightOffer, FlightSearchQuery } from "../azal/flight.types";
+import { supplierGuard } from "../supplier-http-guard";
 
 /**
  * Aviasales transport.
@@ -155,12 +156,14 @@ export class AviasalesHttpService {
   ): Promise<{ status: number; text: string; stopMarker: string | null }> {
     const awt = await this.ensureAwt(host);
     const session = await this.ensureSession();
+    supplierGuard("AVIASALES", { minIntervalMs: 0 }).assertAllowed();
     const response = await fetch(`https://${host}${path}`, {
       method: "POST",
       headers: AviasalesHttpService.headers(awt, session),
       body,
       signal: AbortSignal.timeout(AviasalesHttpService.REQUEST_TIMEOUT_MS),
     });
+    supplierGuard("AVIASALES", { minIntervalMs: 0 }).noteStatus(response.status);
     const text = await response.text();
 
     return {

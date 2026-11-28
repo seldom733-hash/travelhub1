@@ -14,6 +14,7 @@ import { AnexAdapter } from "./anex.adapter";
 import { AnexProvider, type AnexState } from "./anex.provider";
 import { SupplierPricingService } from "../../pricing/supplier-pricing.service";
 import { ProductHistoryRecorder } from "../product-history-recorder.service";
+import { SUPPLIER_SYNC_NIGHTS_FROM, SUPPLIER_SYNC_NIGHTS_TO } from "../supplier-http-guard";
 import type { SupplierOffer } from "../supplier.types";
 
 export interface AnexSyncResult {
@@ -131,14 +132,23 @@ export class AnexSyncService {
           adults: 2,
           departureDateFrom: dateFrom,
           departureDateTo: dateTo,
-          nightsFrom: 2,
-          nightsTo: 28,
+          // Общее правило синка (SUPPLIER_SYNC_NIGHTS_*): каждая ночь = отдельный
+          // запрос, широкий диапазон провоцирует WAF/403 у любого поставщика.
+          nightsFrom: SUPPLIER_SYNC_NIGHTS_FROM,
+          nightsTo: SUPPLIER_SYNC_NIGHTS_TO,
         });
         allOffers.push(...offers);
         result.programsSearched++;
         this.logger.log(`ANEX [${stateName}]: ${offers.length} offers`);
       } catch (err) {
-        result.errors.push(`[${stateName}]: ${(err as Error).message}`);
+        const message = (err as Error).message;
+        if (message.includes("IP restriction") || message.includes("IP temporarily restricted")) {
+          // Один общий сигнал вместо десятков одинаковых ошибок по датам:
+          // все последующие страны всё равно упрутся в тот же IP-бан.
+          result.errors.push(`ANEX временно недоступен — ${message}`);
+          break;
+        }
+        result.errors.push(`[${stateName}]: ${message}`);
       }
     }
 

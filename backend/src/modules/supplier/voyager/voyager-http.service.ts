@@ -1,6 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import * as https from "https";
 import { recordCatalogPage } from "../catalog/catalog-coverage";
+import { supplierGuard } from "../supplier-http-guard";
 import {
   buildVoyagerFormUrl,
   buildVoyagerPricesParams,
@@ -271,6 +272,8 @@ export class VoyagerHttpService {
 
   /** Paced GET: all callers share one queue; MIN interval is enforced. */
   async pacedGet(url: string): Promise<string> {
+    // Своя очередь уже ограничивает частоту — здесь только circuit breaker 403.
+    supplierGuard("VOYAGER", { minIntervalMs: 0 }).assertAllowed();
     const task = this.requestQueue.then(async () => {
       const wait =
         VoyagerHttpService.MIN_REQUEST_INTERVAL_MS - (Date.now() - this.lastRequestAt);
@@ -308,6 +311,7 @@ export class VoyagerHttpService {
           return;
         }
         if (res.statusCode && res.statusCode >= 400) {
+          supplierGuard("VOYAGER", { minIntervalMs: 0 }).noteStatus(res.statusCode);
           reject(new Error(`HTTP ${res.statusCode} from ${url}`));
           return;
         }

@@ -43,6 +43,7 @@ import type {
 import { priceUnavailable } from "../supplier.types";
 import { withCatalogCoverage, recordCatalogError, recordCatalogPage } from "../catalog/catalog-coverage";
 import { parseSamoHotelDynamic } from "../samo-hotel-dict";
+import { supplierGuard } from "../supplier-http-guard";
 
 const KOMPAS_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36";
@@ -2119,12 +2120,13 @@ if (query.nightsTo !== undefined && query.nightsTo !== null) url = /NIGHTS_TILL=
           `${this.baseUrl}/${opts.formPath}?` +
           (opts.townFromInc ? `TOWNFROMINC=${encodeURIComponent(opts.townFromInc)}&` : "") +
           `STATEINC=${encodeURIComponent(stateInc)}`;
-        const res = await fetch(dictUrl, {
+        const res = await supplierGuard("KOMPAS").run(() => fetch(dictUrl, {
           headers: {
             "User-Agent": KOMPAS_USER_AGENT,
             "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
           },
-        });
+        }));
+        supplierGuard("KOMPAS").noteStatus(res.status);
         if (res.ok) {
           const hotels = parseSamoHotelDynamic(await res.text());
           for (const h of hotels) {

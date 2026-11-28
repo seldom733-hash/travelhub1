@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
+import { supplierGuard } from "../supplier-http-guard";
 
 export interface AzalDirectoryEntry {
   code: string;
@@ -109,9 +110,11 @@ export class AzalLocationsService implements OnModuleInit {
     );
 
     try {
+      supplierGuard("AZAL", { minIntervalMs: 0 }).assertAllowed();
       const response = await fetch(AzalLocationsService.ENDPOINT, {
         signal: controller.signal,
       });
+      supplierGuard("AZAL", { minIntervalMs: 0 }).noteStatus(response.status);
       if (!response.ok) {
         throw new Error(
           `AZAL locations endpoint responded with ${response.status}`,

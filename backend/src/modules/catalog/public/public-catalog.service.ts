@@ -1439,22 +1439,34 @@ export class PublicCatalogService {
            AND r."externalKey"  = p."attributes"->>'hotelKey'
           WHERE p."status" = 'PUBLISHED' AND p."type" IN ('TOUR','HOTEL')
         )
-        SELECT c."cardId" AS "cardId", o."partnerId" AS "partnerId",
-               (o."attributes"->>'startingPrice')::numeric AS price,
-               coalesce(o."attributes"->>'currency','AZN') AS currency
+        -- Один проход по продуктам (14k), а не N проходов по каждой карточке:
+        -- раньше было cards × Product × refs = 743k строк и ~23 секунды.
+        candidates AS MATERIALIZED (
+          SELECT r2."hotelId" AS "hotelId", o."partnerId" AS "partnerId",
+                 (o."attributes"->>'startingPrice')::numeric AS price,
+                 coalesce(o."attributes"->>'currency','AZN') AS currency,
+                 o."attributes"->>'priceDate' AS "priceDate",
+                 o."attributes"->>'priceNights' AS "priceNights",
+                 o."attributes"->>'priceAdults' AS "priceAdults"
+          FROM catalog."Product" o
+          JOIN catalog."HotelSupplierRef" r2
+            ON r2."supplierCode" = o."attributes"->>'supplierCode'
+           AND r2."externalKey"  = o."attributes"->>'hotelKey'
+          WHERE o."status" = 'PUBLISHED' AND o."type" IN ('TOUR','HOTEL')
+            -- Только отели текущей страницы: иначе 14k кандидатов × 50 карт.
+            AND r2."hotelId" IN (SELECT "hotelId" FROM cards)
+            AND o."attributes"->>'startingPrice' ~ '^[0-9]+(\\.[0-9]+)?$'
+            AND (o."attributes"->>'startingPrice')::numeric > 0
+        )
+        SELECT c."cardId" AS "cardId", cp."partnerId" AS "partnerId",
+               cp.price AS price, cp.currency AS currency
         FROM cards c
-        JOIN catalog."HotelSupplierRef" r2 ON r2."hotelId" = c."hotelId"
-        JOIN catalog."Product" o
-          ON o."status" = 'PUBLISHED' AND o."type" IN ('TOUR','HOTEL')
-         AND o."attributes"->>'supplierCode' = r2."supplierCode"
-         AND o."attributes"->>'hotelKey' = r2."externalKey"
-         AND o."attributes"->>'startingPrice' ~ '^[0-9]+(\\.[0-9]+)?$'
-         AND (o."attributes"->>'startingPrice')::numeric > 0
-         AND (c.service = 'hotel' OR (
-               coalesce(o."attributes"->>'priceDate','') = coalesce(c."priceDate",'')
-           AND coalesce(o."attributes"->>'priceNights','') = coalesce(c."priceNights",'')
-           AND coalesce(o."attributes"->>'priceAdults','') = coalesce(c."priceAdults",'')
-             ))
+        JOIN candidates cp ON cp."hotelId" = c."hotelId"
+        WHERE c.service = 'hotel' OR (
+               coalesce(cp."priceDate",'')  = coalesce(c."priceDate",'')
+           AND coalesce(cp."priceNights",'') = coalesce(c."priceNights",'')
+           AND coalesce(cp."priceAdults",'') = coalesce(c."priceAdults",'')
+             )
       `);
 
       if (offers.length === 0) return result;

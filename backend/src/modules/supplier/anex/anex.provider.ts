@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 
 /**
  * ANEX Provider Layer — the shared technical connection to webapi.anextour.az
@@ -37,6 +37,10 @@ const ANEX_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 const DICT_TTL_MS = 30 * 60 * 1000;
 const STATES_TTL_MS = 24 * 60 * 60 * 1000;
+/** ANEX/WAF bans the IP on bursts: serialize requests and keep a polite gap. */
+const ANEX_MIN_REQUEST_INTERVAL_MS = 800;
+/** HTTP 403 «Access from this IP address is temporarily restricted» — cooldown. */
+const ANEX_IP_COOLDOWN_MS = 10 * 60 * 1000;
 
 export interface AnexState {
   id: number;
@@ -139,9 +143,41 @@ export function addDays(iso: string, days: number): string {
  */
 @Injectable()
 export class AnexProvider {
+  private readonly logger = new Logger(AnexProvider.name);
   private readonly cache = new Map<string, { at: number; value: unknown }>();
+  private lastRequestAt = 0;
+  private requestQueue: Promise<unknown> = Promise.resolve();
+  private blockedUntil = 0;
+  private blockedWarnedAt = 0;
+
+  /** One in-flight request at a time, with a minimum gap between requests. */
+  private pacedFetch(url: string): Promise<Response> {
+    const run = async (): Promise<Response> => {
+      const gap = ANEX_MIN_REQUEST_INTERVAL_MS - (Date.now() - (this.lastRequestAt ?? 0));
+      if (gap > 0) await new Promise((r) => setTimeout(r, gap));
+      this.lastRequestAt = Date.now();
+      return fetch(url, {
+        headers: {
+          "User-Agent": ANEX_USER_AGENT,
+          Accept: "application/json, text/plain, */*",
+          "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.7",
+          Referer: `${ANEX_SITE_URL}/`,
+        },
+        signal: AbortSignal.timeout(60_000),
+      });
+    };
+    const previous = this.requestQueue ?? Promise.resolve();
+    const next = previous.then(run, run);
+    this.requestQueue = next.then(() => undefined, () => undefined);
+    return next as Promise<Response>;
+  }
 
   async fetchJson<T>(path: string, params: Record<string, string | number | undefined>): Promise<T> {
+    const blockedUntil = this.blockedUntil ?? 0;
+    if (Date.now() < blockedUntil) {
+      const seconds = Math.ceil((blockedUntil - Date.now()) / 1000);
+      throw new Error(`ANEX temporarily unavailable (HTTP 403 IP restriction, retry after ${seconds}s)`);
+    }
     const qs = Object.entries(params)
       .filter(([, v]) => v !== undefined && v !== null)
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
@@ -153,15 +189,20 @@ export class AnexProvider {
     // (20s/60s) so user-facing searches never hang indefinitely.
     const backoffMs = [20_000, 60_000];
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(url, {
-        headers: {
-          "User-Agent": ANEX_USER_AGENT,
-          Accept: "application/json, text/plain, */*",
-          "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.7",
-          Referer: `${ANEX_SITE_URL}/`,
-        },
-        signal: AbortSignal.timeout(60_000),
-      });
+      const res = await this.pacedFetch(url);
+      if (res.status === 403) {
+        // Cloudflare IP ban: retrying makes it worse, so open a circuit breaker.
+        this.blockedUntil = Date.now() + ANEX_IP_COOLDOWN_MS;
+        if (Date.now() - (this.blockedWarnedAt ?? 0) > ANEX_IP_COOLDOWN_MS) {
+          this.blockedWarnedAt = Date.now();
+          this.logger?.warn(
+            `ANEX HTTP 403 for ${path}: IP temporarily restricted — pausing all ANEX requests for ${ANEX_IP_COOLDOWN_MS / 1000}s`,
+          );
+        }
+        throw new Error(
+          `ANEX HTTP 403 for ${path} — IP temporarily restricted; retry after ${ANEX_IP_COOLDOWN_MS / 1000}s`,
+        );
+      }
       if (res.status !== 429 || attempt >= backoffMs.length) {
         if (!res.ok) {
           throw new Error(`ANEX HTTP ${res.status} for ${path}`);

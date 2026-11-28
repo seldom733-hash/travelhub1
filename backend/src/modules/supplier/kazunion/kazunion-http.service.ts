@@ -5,6 +5,7 @@ import * as path from "path";
 import { execFile } from "child_process";
 import { parseSamoHotelDynamic } from "../samo-hotel-dict";
 import { recordCatalogPage } from "../catalog/catalog-coverage";
+import { supplierGuard } from "../supplier-http-guard";
 
 /**
  * KazUnion HTTP Service — direct HTTP requests to the KazUnion SAMO endpoint
@@ -1020,6 +1021,8 @@ export class KazunionHttpService {
    * Throws the captcha error when all attempts are exhausted.
    */
   async pacedGet(url: string): Promise<string> {
+    // Своя очередь уже ограничивает частоту — здесь только circuit breaker 403.
+    supplierGuard("KAZUNION", { minIntervalMs: 0 }).assertAllowed();
     const task = this.requestQueue.then(() => this.fetchPaced(url));
     this.requestQueue = task.catch(() => undefined);
     return task;
@@ -1168,6 +1171,7 @@ export class KazunionHttpService {
           return;
         }
         if (res.statusCode && res.statusCode >= 400) {
+          supplierGuard("KAZUNION", { minIntervalMs: 0 }).noteStatus(res.statusCode);
           reject(new Error(`HTTP ${res.statusCode} from ${url}`));
           return;
         }

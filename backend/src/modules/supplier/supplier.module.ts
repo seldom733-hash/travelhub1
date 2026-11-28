@@ -1,4 +1,6 @@
 import { Module, Global } from "@nestjs/common";
+import { APP_INTERCEPTOR } from "@nestjs/core";
+import { SupplierSyncGuardInterceptor } from "./supplier-sync-guard.interceptor";
 import { SupplierAdapterRegistry } from "./adapter/supplier-adapter.registry";
 import { SupplierCacheService } from "./cache/supplier-cache.service";
 import { SupplierResilienceService } from "./resilience/supplier-resilience.service";
@@ -118,6 +120,7 @@ import { ProductHistoryRecorder } from "./product-history-recorder.service";
     AviasalesAdapter,
     AviasalesHttpService,
     FlightSupplierRegistry,
+    { provide: APP_INTERCEPTOR, useClass: SupplierSyncGuardInterceptor },
     {
       provide: "SUPPLIER_MODULE_INIT",
 		useFactory: (

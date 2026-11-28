@@ -2,6 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import * as https from "https";
 import * as http from "http";
 import type { SupplierSearchQuery, SupplierOffer } from "../supplier.types";
+import { supplierGuard } from "../supplier-http-guard";
 
 /**
  * Summertour HTTP Service — direct HTTP requests to summertour.az SAMO endpoint.
@@ -333,8 +334,12 @@ export class SummertourHttpService {
     return `${SummertourHttpService.BASE_URL}?samo_action=PRICES&${qs}`;
   }
 
-  /** Simple HTTPS GET request. Returns response body as string. */
+  /** Guarded GET: serialized, paced, with 403 circuit breaker. */
   private httpGet(url: string): Promise<string> {
+    return supplierGuard("SUMMERTOUR").run(() => this.httpGetRaw(url));
+  }
+
+  private httpGetRaw(url: string): Promise<string> {
     return new Promise((resolve, reject) => {
       const parsedUrl = new URL(url);
       const client = parsedUrl.protocol === "https:" ? https : http;
@@ -356,6 +361,7 @@ export class SummertourHttpService {
         }
 
         if (res.statusCode && res.statusCode >= 400) {
+          supplierGuard("SUMMERTOUR").noteStatus(res.statusCode);
           reject(new Error(`HTTP ${res.statusCode} from ${url}`));
           return;
         }

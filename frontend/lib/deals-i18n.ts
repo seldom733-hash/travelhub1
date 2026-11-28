@@ -401,6 +401,7 @@ const EN: Record<string, string> = {
   "Страна": "Country",
   "Все страны": "All countries",
   "Поставщик": "Supplier",
+  "Сумма продажи": "Sales amount",
   "Все поставщики": "All suppliers",
   "Менеджер": "Manager",
   "Все менеджеры": "All managers",
@@ -794,6 +795,19 @@ export function dealStatus(locale: Locale, code: string): string {
   } as Record<string, string>)[code] ?? code : code;
   const row = DEAL_STATUS[code];
   return row ? row[locale] : code;
+}
+
+const CANCELLATION_REASON: Record<string, { ru: string; az: string; en: string }> = {
+  CUSTOMER_FAULT: { ru: "вина туриста", az: "müştərinin günahı", en: "customer fault" },
+  SUPPLIER_FAULT: { ru: "вина поставщика", az: "təchizatçının günahı", en: "supplier fault" },
+  NAVITRAVEL_FAULT: { ru: "вина Navitravel", az: "Navitravel-in günahı", en: "Navitravel fault" },
+  FORCE_MAJEURE: { ru: "форс-мажор", az: "fors-major", en: "force majeure" },
+  MUTUAL_AGREEMENT: { ru: "взаимное соглашение", az: "qarşılıqlı razılaşma", en: "mutual agreement" },
+};
+
+export function dealCancellationReason(locale: Locale, code: string | null): string {
+  if (!code) return "";
+  return CANCELLATION_REASON[code]?.[locale] ?? code;
 }
 
 export function dealFinancial(locale: Locale, code: string): string {
